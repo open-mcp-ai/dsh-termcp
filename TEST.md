@@ -180,15 +180,10 @@ call <h> <tool>                vars: {…}        implicit: no $ means the table
 create ext <n> --template $1   args: ["…toml…"]  the same rule for a whole document
 ```
 
-TWO THINGS THIS COST, both worth knowing.
-
-**The builds are mutually exclusive.** `dist/termcp-dev.exe` built before commit
-`943c6198` takes ONLY the inline form and refuses `args:`; HEAD and later take ONLY the
-data form and refuse the inline one. So a probe cannot pick one spelling and be done:
-`probe/term.mjs` asks for the new form and falls back when the daemon refuses it, and that
-shim is the only thing to delete once nothing older is in service. Both refusals are
-explicit and name the form they do want, so a caller that guesses still learns the answer
-in one turn.
+ONE THING THIS COST, worth knowing. There is no inline spelling and no fallback for a
+build that took one: this package targets one grammar, the current one. An older daemon is
+answered with its own refusal, which names the form it does want — one turn to learn, and
+no shim to carry.
 
 **A running daemon can be newer than its binary file.** The instance on 18765 kept
 pid 31604 while its behaviour changed from inline-accepting to inline-refusing — the binary

@@ -69,9 +69,9 @@ const client = new McpStdio({
 
 await client.start()
 
-/** One `term` line, as the model would send it. */
-async function term(cmd) {
-  const result = await client.call('term', { cmd })
+/** One `term` line, as the model would send it: the payload travels beside the command. */
+async function term(cmd, extra) {
+  const result = await client.call('term', extra === undefined ? { cmd } : { cmd, ...extra })
   return { isError: result?.isError === true, text: String(result?.content?.[0]?.text ?? '') }
 }
 
@@ -119,10 +119,10 @@ if (handle === undefined) {
   process.exit(1)
 }
 
-/** `call <handle> _dsh <json>` — the downlink, exactly as the model writes it. */
+/** `call <handle> _dsh` — the downlink, with the frame as data beside the command. */
 async function dsh(service, method, args) {
-  const payload = JSON.stringify(args === undefined ? { service, method } : { service, method, args })
-  const answer = await term(`call ${handle} _dsh ${payload}`)
+  const payload = args === undefined ? { service, method } : { service, method, args }
+  const answer = await term(`call ${handle} _dsh`, { args: [payload] })
   // A successful call answers with the JSON result on its own line, after the TERM/1
   // header. A failed one answers 4xx/5xx with the message in the body.
   const body = answer.text.split('\n').find((line) => line.startsWith('{'))

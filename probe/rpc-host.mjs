@@ -79,10 +79,10 @@ async function termClient() {
   return client
 }
 
-/** One `term` line on the host's own connection. */
-async function term(cmd) {
+/** One `term` line on the host's own connection: the payload travels beside the command. */
+async function term(cmd, extra) {
   const client = await termClient()
-  const result = await client.call('term', { cmd })
+  const result = await client.call('term', extra === undefined ? { cmd } : { cmd, ...extra })
   return { isError: result?.isError === true, text: String(result?.content?.[0]?.text ?? '') }
 }
 
@@ -94,8 +94,7 @@ async function term(cmd) {
  * same sentence the service threw, not "the call failed".
  */
 async function callDshSide(target, service, method, args) {
-  const payload = JSON.stringify({ service, method, args })
-  const answer = await term(`call ${target} _dsh ${payload}`)
+  const answer = await term(`call ${target} _dsh`, { args: [{ service, method, args }] })
   const NL = String.fromCharCode(10)
   const body = answer.text.split(NL).find((l) => l.startsWith('{'))
   if (answer.isError || body === undefined) {

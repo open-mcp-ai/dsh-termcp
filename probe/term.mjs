@@ -1,22 +1,22 @@
-// Calling an extension's tool, on either side of termcp's payload change.
+// Calling an extension's tool.
 //
-// THE TWO SPELLINGS ARE MUTUALLY EXCLUSIVE, and both builds are in use:
+// A TOOL'S ARGUMENTS ARE DATA, AND THEY TRAVEL BESIDE THE COMMAND. Writing the object into
+// the line is refused outright: the line is split into words before anything reads it, so
+// the quotes that make it JSON are eaten on the way in and the peer receives something
+// else. The forms that work:
 //
-//   dist/termcp-dev.exe (before 943c6198)   call <h> <tool> {"a":1}     args: REFUSED
-//   HEAD and later                          call <h> <tool>  + args:[{…}]  inline REFUSED
+//   call <h> <tool>              args: [{…}]      one object: the arguments
+//   call <h> <tool> $F           vars: {F: {…}}   named, for one table serving several calls
+//   call <h> <tool>              vars: {…}        implicit: no $ means the table IS the frame
 //
-// So the probes ask for the new form and fall back to the old one when the daemon refuses
-// it. That is a migration shim, not a design: delete `legacy` once nothing older than
-// 943c6198 is in service. It lives in one file so there is one thing to delete.
-//
-// `create ext` IS NOT IN THIS CATEGORY — both builds take `--template`, so the bridge's own
-// registration needs no fallback at all. Only `call` changed incompatibly.
-//
-// The refusal is what makes the fallback safe rather than a guess — both builds answer a
-// spelling they do not know with an explicit error naming the one they do.
+// `create ext` takes the same rule for a whole document: `--template $1` with
+// `args: ["…toml…"]`. Neither has an inline spelling, and there is no fallback here for a
+// build that did: this package targets one termcp grammar, the current one. An older
+// daemon is answered with its own refusal, which names the form it does want — one turn to
+// learn, and no shim to carry.
 
 /**
- * Call one tool on an extension channel, whichever payload spelling this daemon takes.
+ * Call one tool on an extension channel.
  *
  * @param {(cmd: string, extra?: object) => Promise<string>} term  the probe's own helper
  * @param {string} handle
@@ -26,9 +26,5 @@
  */
 export async function callTool(term, handle, tool, args) {
   const line = `call ${handle} ${tool}`
-  if (args === undefined) return term(line)
-  const modern = await term(line, { args: [args] })
-  if (!/Error-Code: invalid_argument|Usage: call /.test(modern)) return modern
-  // The daemon predates the change: the table goes inline, and it is the only form it has.
-  return term(`${line} ${JSON.stringify(args)}`)
+  return args === undefined ? term(line) : term(line, { args: [args] })
 }
