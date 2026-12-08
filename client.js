@@ -25,6 +25,80 @@ window.__ModuleLoader__.load({
     /** The right-column tab type: one id for the type, its body and its chip. */
     const TAB_ID = 'termcp-console'
     const TAB_KIND = TAB_ID
+    /**
+     * The address dsh records the page under: `sidebar://<kind>`.
+     *
+     * THIS IS THE TAB'S DOM ID, not the kind. `openTab` calls `pageAddress(kind)` and stores
+     * the result, so the tab element carries `data-dockkit-tab="sidebar://termcp-console"`.
+     * Anything matching on the bare kind silently matches nothing.
+     */
+    const PAGE_ADDRESS = `sidebar://${TAB_KIND}`
+    /**
+     * Which header entry is on screen. Both carry it; the style sheet picks one.
+     *
+     * `seated`  lives in the Session header's utilities row, where dsh lays it out.
+     * `pinned`  lives in the root-scoped leading cell and is placed by hand.
+     */
+    const ENTRY_ATTR = 'data-termcp-entry'
+    /**
+     * The header entry's geometry, and the rule that stops there being two buttons.
+     *
+     * WHY TWO ENTRIES AT ALL. dsh's header renders the utilities row only when a Session's
+     * chrome is shown (`!hideChrome`), and a brand-new conversation is exactly when it is
+     * not. But that row is also the ONE place a right-hand control can be laid out without
+     * a fight. So one entry sits in the row for the sessions that have one, and a second
+     * stands in its place otherwise — never both visible at once.
+     *
+     * WHY NOT JUST PIN. The corner holds dsh's own ExpandButton, 28px at `right:12`
+     * (`padding-right:28px` less the corner's `margin-right:-16px`), and the utilities row
+     * ends where that button begins, at `right:48`. A pinned control at 48 would land on top
+     * of the row — the ⋯ menu and every other plugin's utility.
+     *
+     * WHY THE SELECTOR NAMES THE BUTTON AND NOT THE CORNER. The corner div exists whenever a
+     * Session does, but its occupant returns `null` once the right column is expanded, and
+     * the div is then `:empty` and hidden. Keying on the container would leave a 36px gap
+     * beside nothing; keying on `[data-sidebar-right-expand]` sits the button at the edge
+     * exactly when the edge is free.
+     *
+     * WHY THE DISPLAY LIVES HERE. An inline `style` attribute beats every selector, so
+     * `display:none` written below could never hide a button that set `display` inline. The
+     * button therefore declares no `display` at all; this sheet is the only thing that
+     * decides whether it is shown.
+     */
+    const HEADER_CSS = `
+[${ENTRY_ATTR}]{
+  display: inline-flex; align-items: center;
+  background: transparent; color: var(--dsw-alias-label-secondary);
+}
+[${ENTRY_ATTR}=pinned]{position:absolute;top:12px;right:12px;z-index:1}
+body:has([data-sidebar-right-expand]) [${ENTRY_ATTR}=pinned]{right:48px}
+body:has([${ENTRY_ATTR}=seated]) [${ENTRY_ATTR}=pinned]{display:none}
+
+/* THE TOGGLE FACE, and it is the same verdict the press acts on: the console is what the
+   column is showing. Read off the document the column itself renders — the selected tab
+   carries \`aria-selected\`, and the frame drops \`data-rightbar-collapsed\` while the
+   column is open — so the face stays true when the column closes by ANY route: the corner
+   button, a drag, Escape. A React state would only know about presses of this button.
+
+   THE TAB'S ID IS NOT ITS KIND. dsh records a page under \`pageAddress(kind)\` —
+   \`sidebar://<kind>\` — and that string is what lands in \`data-dockkit-tab\`. Matching the
+   bare kind finds nothing and the button never lights up. */
+body:not(:has([data-rightbar-collapsed])):has([data-dockkit-tab=${JSON.stringify(PAGE_ADDRESS)}][aria-selected=true]) [${ENTRY_ATTR}]{
+  background: var(--dsw-alias-interactive-bg-active);
+  color: var(--dsw-alias-label-primary);
+}
+`
+    const HEADER_CSS_ID = 'dsh-termcp/header-entry.css'
+
+    // ONE STYLE TAG, and it is the whole coordination between the two header entries: which
+    // one is on screen, and where the pinned one sits. Idempotent because a live-reloading
+    // host may run this bundle more than once.
+    if (typeof document !== 'undefined' && document.querySelector(`style[data-plugin-css=${JSON.stringify(HEADER_CSS_ID)}]`) === null) {
+      const style = document.createElement('style')
+      style.setAttribute('data-plugin-css', HEADER_CSS_ID)
+      style.textContent = HEADER_CSS
+      document.head.append(style)
+    }
 
     const zh = {
       panel: 'Termcp',
@@ -340,9 +414,29 @@ window.__ModuleLoader__.load({
      * session wants the terminal BESIDE what they are doing; making them switch to the
      * main panel first and then ask for a side column is the wrong way round.
      *
+     * TWO SEATS, ONE BUTTON, and the `when` decides which one draws it.
+     *
+     * dsh's header has a left seat outside the Session branch and several right seats
+     * inside it:
+     *
+     *     <header>
+     *       <div class=headerLeading>{leading}</div>          // always
+     *       {sessionId === undefined
+     *          ? <div class=titleRow/>                        // EMPTY: no seats at all
+     *          : <div class=titleRow>… {utilities} {corner} …} // with a Session
+     *     </header>
+     *
+     * So neither seat covers both states: `leading` alone draws on the left of every
+     * header, and the right seats alone leave a brand-new conversation with no way in.
+     * Registering both is not two buttons — each occupant renders nothing when it is not
+     * its turn.
+     *
      * @param {{ open?: () => void }} props supplied by the slot owner
+     * @param {'seated' | 'pinned'} seat which of the two entries this is. `seated` is laid out
+     *        by dsh inside the utilities row; `pinned` places itself by hand and hides while
+     *        the seated one is on screen.
      */
-    function HeaderAction(t) {
+    function HeaderAction(t, seat) {
       return function TermcpHeaderAction({ open } = {}) {
         return react.createElement(
           'button',
@@ -351,10 +445,15 @@ window.__ModuleLoader__.load({
             onClick: () => open?.(),
             title: t('panel'),
             'aria-label': t('panel'),
+            // The style sheet keys off this, not off the component's identity.
+            [ENTRY_ATTR]: seat,
             style: {
-              display: 'inline-flex', alignItems: 'center', gap: 5, height: 26, padding: '0 8px',
-              borderRadius: 6, cursor: 'pointer', color: 'inherit',
-              border: '0.5px solid var(--dsw-alias-border-l3)', background: 'transparent',
+              // NO `display`, `background` OR `color` HERE. An inline attribute outranks every
+              // selector, so declaring any of them would defeat the sheet — `display:none`
+              // could not hide this button, and the toggle face could never change.
+              alignItems: 'center', gap: 5, height: 26, padding: '0 8px',
+              borderRadius: 6, cursor: 'pointer',
+              border: '0.5px solid var(--dsw-alias-border-l3)',
             },
           },
           react.createElement(Icon, { size: 14 }),
@@ -506,6 +605,9 @@ window.__ModuleLoader__.load({
     }
 
     exports.NS = NS
+    // Read by the tests, which assert the two entries' coordination without a browser.
+    exports.ENTRY_ATTR = ENTRY_ATTR
+    exports.HEADER_CSS = HEADER_CSS
     exports.inject = ['slots', 'locale', 'sidebarRightTabs', 'sidebarRight']
     exports.apply = function apply(ctx) {
       ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'dsh-termcp: dictionaries')
@@ -538,12 +640,23 @@ window.__ModuleLoader__.load({
       const commit = (next) => store.set(URL_KEY, next)
 
       /**
-       * Open the console in the right column. `openTab` throws when no right column is
-       * bound to a session yet — a state a click can land in — so it is caught rather
-       * than shown.
+       * The header button: show the console beside the Session, or put it away again.
+       *
+       * A TOGGLE, because that is what a button that is already on screen does when pressed
+       * a second time. It only counts as "already showing" when the column is expanded AND
+       * the tab in front of it is ours — otherwise the press has something to reveal, and
+       * collapsing would be the wrong answer.
+       *
+       * Every call here throws when no Session is on screen (the column has nothing to act
+       * on), and a click can land in that state, so the whole thing is caught rather than
+       * shown.
        */
       const openBeside = () => {
         try {
+          if (ctx.sidebarRight.isExpanded() && ctx.sidebarRight.active()?.kind === TAB_KIND) {
+            ctx.sidebarRight.toggleExpanded()
+            return
+          }
           ctx.sidebarRight.openTab(TAB_KIND, { revealIfOpened: true })
         } catch {}
       }
@@ -608,22 +721,50 @@ window.__ModuleLoader__.load({
         }
 
         if (entries.side) {
-          disposeSide = ctx.effect(
-            () =>
-              ctx.slots.inject('conversation.session.header.utilities', () =>
-                ctx.slots.register(
-                  {
-                    name: 'conversation.session.header.utilities',
-                    id: PANEL_ID,
-                    order: 20,
-                    locale: NS,
-                    inject: () => ({ open: openBeside }),
-                  },
-                  HeaderAction(t),
-                ),
+          // TWO ENTRIES, ONE BUTTON, and CSS decides which is on screen.
+          //
+          // dsh's header offers no single right-hand seat that exists in every state:
+          //
+          //     <header>
+          //       <div class=headerLeading>{leading}</div>          // ALWAYS, but on the LEFT
+          //       {sessionId === undefined
+          //          ? <div class=titleRow/>                        // EMPTY: no seats inside
+          //          : <div class=titleRow>…{utilities}{corner}…}   // the right-hand seats
+          //     </header>
+          //
+          //   corner     `kind: single`, and dsh's own right-column ExpandButton is ALREADY in
+          //              it (`occupants: ['client-ui-sidebar-right ExpandButton']`). Registering
+          //              there does not add a button, it takes one away — and the failed claim
+          //              aborts this whole effect, so the other entry dies with it.
+          //   utilities  `kind: list`, so it SHARES — three plugins already sit in it. But the
+          //              whole cluster is inside `!hideChrome`, and `hideChrome` is true while
+          //              the Session is blank: a brand-new conversation has no utilities row.
+          //
+          // So: `seated` in the utilities row for the sessions that draw one, `pinned` in the
+          // root-scoped leading cell for the ones that do not. The style sheet at the top of
+          // this file hides `pinned` whenever `seated` is in the document, and moves it clear
+          // of dsh's own corner control. Neither is ever disposed for the other — the CSS is
+          // the switch, so both can coexist without a second button.
+          disposeSide = ctx.effect(() => {
+            const disposeLeading = ctx.slots.inject('conversation.header.leading', () =>
+              ctx.slots.register(
+                // This seat takes no registration options (`registerOptions: []` in dsh's
+                // own slot contract), so anything past the name is a promise it cannot keep.
+                { name: 'conversation.header.leading', locale: NS, inject: () => ({ open: openBeside }) },
+                HeaderAction(t, 'pinned'),
               ),
-            'dsh-termcp: side entry',
-          )
+            )
+            const disposeSeated = ctx.slots.inject('conversation.session.header.utilities', () =>
+              ctx.slots.register(
+                { name: 'conversation.session.header.utilities', id: PANEL_ID, order: 90, locale: NS, inject: () => ({ open: openBeside }) },
+                HeaderAction(t, 'seated'),
+              ),
+            )
+            return () => {
+              disposeLeading?.()
+              disposeSeated?.()
+            }
+          }, 'dsh-termcp: header entry')
         }
       }
       syncEntries()

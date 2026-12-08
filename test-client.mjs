@@ -12,8 +12,12 @@ const assert = (ok, what) => {
 }
 
 let reg
+// The bundle injects a style tag; the stub records it instead of touching a DOM.
+let headerCss = ''
+const fakeElement = { setAttribute: () => {}, set textContent(value) { headerCss = value } }
 runInNewContext(source, {
   window: { __ModuleLoader__: { load: (r) => { reg = r } } },
+  document: { querySelector: () => null, createElement: () => fakeElement, head: { append: () => {} } },
   localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
   fetch: () => new Promise(() => {}),
   Symbol, Object, console,
@@ -72,17 +76,24 @@ const mod = reg.factory((name) => {
 const WANT_INJECT = ['slots', 'locale', 'sidebarRightTabs', 'sidebarRight']
 assert(mod.inject.join() === WANT_INJECT.join(), `inject is ${mod.inject.join()}`)
 assert(typeof mod.apply === 'function', 'apply is a function')
+assert(headerCss !== '', 'the bundle injects its header style sheet')
+const { ENTRY_ATTR } = mod
 
 /** A client context that disposes like the real one, so the toggles can be exercised. */
-function stub() {
+function stub(options = {}) {
   const registered = []
   const types = []
   const opened = []
   const disposers = []
+  const toggled = []
   const ctx = {
     registered,
     types,
     opened,
+    toggled,
+    expanded: false,
+    activeTab: undefined,
+    throwOnColumn: options.throwOnColumn === true,
     effect(fn) {
       const d = fn()
       if (typeof d === 'function') disposers.push(d)
@@ -108,7 +119,22 @@ function stub() {
       },
     },
     sidebarRightTabs: { register: (definition) => { types.push(definition); return () => {} } },
-    sidebarRight: { openTab: (kind, options) => opened.push({ kind, options }) },
+    // The column's public face, as far as this bundle uses it: open, ask what is in front,
+    // ask whether it is showing, and put it away.
+    sidebarRight: {
+      openTab: (kind, options) => {
+        if (ctx.throwOnColumn) throw new Error('no session on screen')
+        opened.push({ kind, options })
+        ctx.expanded = true
+        ctx.activeTab = { kind }
+      },
+      active: () => (ctx.throwOnColumn ? (() => { throw new Error('no session on screen') })() : ctx.activeTab),
+      isExpanded: () => (ctx.throwOnColumn ? (() => { throw new Error('no session on screen') })() : ctx.expanded),
+      toggleExpanded: () => {
+        ctx.expanded = !ctx.expanded
+        ctx.toggled.push(ctx.expanded)
+      },
+    },
     dict: undefined,
   }
   mod.apply(ctx)
@@ -150,7 +176,7 @@ const slot = (ctx, name) => ctx.registered.find((r) => r.options.name === name)
   const ctx = stub()
   assert(
     slotNames(ctx).join() ===
-      ['conversation.session.header.utilities', 'main', 'settings.plugins.tab', 'sidebar.panellist', 'sidebar.right.pane.tab', 'sidebar.right.pane.tab.title'].join(),
+      ['conversation.header.leading', 'conversation.session.header.utilities', 'main', 'settings.plugins.tab', 'sidebar.panellist', 'sidebar.right.pane.tab', 'sidebar.right.pane.tab.title'].join(),
     'a fresh install registers every surface',
   )
   // The rail icon and the panel are one entry: an icon that selects nothing, or a
@@ -184,15 +210,100 @@ const slot = (ctx, name) => ctx.registered.find((r) => r.options.name === name)
   assert(!paneTree.includes('minHeight":420'), 'the tab body imposes no centre-panel floor')
 
   // ── the header entry point ─────────────────────────────────────────────────
-  const header = slot(ctx, 'conversation.session.header.utilities')
-  assert(typeof header.options.inject === 'function', 'the header action is handed its opener')
-  const props = header.options.inject()
+  // TWO ENTRIES, ONE BUTTON. dsh has no right-hand seat that exists in both states:
+  // `corner` is a `single` seat dsh's own right-column ExpandButton occupies, and the
+  // `utilities` row is inside `!hideChrome`, so a blank Session hides it. So one entry sits
+  // in the row when there is a row, and a pinned one stands in when there is not — and the
+  // style sheet makes sure only one is ever visible.
+  const leading = slot(ctx, 'conversation.header.leading')
+  const utilities = slot(ctx, 'conversation.session.header.utilities')
+  assert(typeof leading.options.inject === 'function', 'the header action is handed its opener')
+  assert(typeof utilities.options.inject === 'function', 'so is the seated one')
+  const props = leading.options.inject()
   assert(typeof props.open === 'function', 'the header action has an opener')
+
+  // A TOGGLE. First press shows the console; a second press with the console already in
+  // front puts the column away. dsh's own button on the same line does exactly this, and a
+  // button that is visibly on does nothing else.
   props.open()
-  assert(ctx.opened.length === 1, 'the header action opens a tab')
+  assert(ctx.opened.length === 1, 'the first press opens the tab')
   assert(ctx.opened[0].kind === type.kind, `it opens "${ctx.opened[0].kind}", registered "${type.kind}"`)
-  assert(header.component(props).type === 'button', 'the header action is a button')
-  assert(typeof header.component(props).children[0]?.type === 'function', 'the header action carries a glyph')
+  assert(ctx.expanded === true, 'and the column is showing')
+
+  props.open()
+  assert(ctx.opened.length === 1, 'a second press opens nothing new')
+  assert(ctx.toggled.join() === 'false', 'it puts the column away')
+
+  props.open()
+  assert(ctx.opened.length === 2 && ctx.expanded === true, 'a third press brings it back')
+
+  // Showing, but with someone else's tab in front: the press has something to reveal, so it
+  // reveals rather than collapsing.
+  ctx.activeTab = { kind: 'someone-else' }
+  props.open()
+  assert(ctx.opened.length === 3, 'a press with another tab in front reopens ours')
+  assert(ctx.toggled.length === 1, 'and does not collapse the column')
+
+  // No Session on screen: the column has nothing to act on and the calls throw.
+  // A click can land here, so nothing may escape.
+  const bare = stub({ throwOnColumn: true })
+  const bareProps = slot(bare, 'conversation.header.leading').options.inject()
+  let threw = false
+  try {
+    bareProps.open()
+  } catch {
+    threw = true
+  }
+  assert(!threw, 'a press with no Session on screen is swallowed, not thrown')
+
+  // The pinned stand-in: in the flow of the header's LEFT cell, so it has to place itself.
+  const pinned = leading.component(props)
+  assert(pinned?.type === 'button', 'the header action is a button')
+  assert(typeof pinned.children[0]?.type === 'function', 'the header action carries a glyph')
+  assert(pinned.props[ENTRY_ATTR] === 'pinned', 'the stand-in is marked as such')
+  assert(pinned.props.style.position === undefined, 'it carries no placement of its own: the sheet places it')
+  // THE ONE THAT MATTERS. An inline `display` outranks every selector, so a button that sets
+  // it can never be hidden by the sheet — both entries stay on screen at once.
+  // EVERY property the sheet toggles must be absent from the inline style: an inline
+  // attribute outranks every selector, so a button that declares its own `display` cannot be
+  // hidden and one that declares its own `background` cannot change face.
+  for (const property of ['display', 'background', 'color']) {
+    assert(pinned.props.style[property] === undefined, `the button declares no inline ${property}`)
+  }
+  assert(headerCss.includes(`[${ENTRY_ATTR}]{`), 'the sheet supplies what the button withheld')
+  assert(headerCss.includes('background: transparent'), 'the resting face comes from the sheet')
+
+  // The seated one is laid out by dsh, so it carries no geometry of its own.
+  const seated = utilities.component(props)
+  assert(seated?.type === 'button', 'the seated entry is a button too')
+  assert(seated.props[ENTRY_ATTR] === 'seated', 'and is marked as the seated one')
+  assert(seated.props.style.display === undefined, 'and likewise leaves display to the sheet')
+  assert(seated.props.style.background === undefined, 'and its face to the sheet')
+
+  // ONE OF THEM AT A TIME, by style sheet, and the pinned one keeps clear of dsh's corner.
+  assert(headerCss.includes('pinned]{position:absolute;top:12px;right:12px'), 'the stand-in is pinned top-right')
+  assert(headerCss.includes('body:has([data-sidebar-right-expand])'), 'it makes room for the corner control')
+  assert(headerCss.includes('body:has([data-termcp-entry=seated]) [data-termcp-entry=pinned]{display:none}'), 'and hides once the seated entry exists')
+  // The room-making rule names the BUTTON, not its container: the container survives a
+  // Session even when its occupant returns null, and would then hold a gap open beside
+  // nothing.
+  assert(!headerCss.includes('data-conversation-header-corner'), 'it keys on the corner button, not the corner div')
+
+  // THE TOGGLE FACE. On while the column is open AND our tab is the selected one — the same
+  // two facts the press reads. Both are dsh's own DOM: the frame drops
+  // `data-rightbar-collapsed` when the column is open, and the selected tab carries
+  // `aria-selected`.
+  assert(headerCss.includes('body:not(:has([data-rightbar-collapsed]))'), 'on only while the column is open')
+  // THE TAB'S DOM ID IS ITS ADDRESS, NOT ITS KIND. dsh records a page under
+  // `pageAddress(kind)` = `sidebar://<kind>`; matching the bare kind finds nothing.
+  assert(headerCss.includes(`[data-dockkit-tab=${JSON.stringify(`sidebar://${type.id}`)}][aria-selected=true]`), 'and only while our tab is the selected one, addressed as dsh addresses it')
+  assert(!headerCss.includes(`[data-dockkit-tab=${JSON.stringify(type.id)}]`), 'the bare kind is not the tab id')
+  assert(headerCss.includes('--dsw-alias-interactive-bg-active'), 'the on-face uses a dsh alias, not a hand-picked colour')
+  assert(!headerCss.includes('#'), 'no raw colour anywhere in the sheet')
+
+  // It does NOT claim the occupied corner: a `single` seat dsh already fills. Doing so is
+  // not a second button, it is a lost ExpandButton and a thrown effect.
+  assert(!slot(ctx, 'conversation.session.header.corner'), 'it does not claim the occupied corner')
 }
 
 // ── the gear shows the wiring, not settings ─────────────────────────────────
@@ -283,13 +394,14 @@ let settings
   toggles[0].props.onChange(false) // entryMain
   assert(!slot(ctx, 'sidebar.panellist') && !slot(ctx, 'main'), 'switching the main entry off disposes it')
   assert(slot(ctx, 'settings.plugins.tab'), 'the settings page survives its own switch')
-  assert(slot(ctx, 'conversation.session.header.utilities'), 'the other entry is untouched')
+  assert(slot(ctx, 'conversation.header.leading'), 'the other entry is untouched')
 
   toggles[0].props.onChange(true)
   assert(slot(ctx, 'sidebar.panellist') && slot(ctx, 'main'), 'switching it back on restores it')
 
   toggles[1].props.onChange(false) // entrySide
-  assert(!slot(ctx, 'conversation.session.header.utilities'), 'switching the side entry off disposes it')
+  assert(!slot(ctx, 'conversation.header.leading'), 'switching the side entry off disposes the header entry')
+  assert(!slot(ctx, 'conversation.session.header.utilities'), 'both entries go with it')
   assert(slot(ctx, 'main'), 'the main entry is untouched')
 }
 
