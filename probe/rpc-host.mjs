@@ -154,6 +154,11 @@ const METHODS = {
     await new Promise((resolve) => setTimeout(resolve, Number(args[0] ?? 50)))
     return { waited: Number(args[0] ?? 50) }
   },
+  // THE TWO-HOP CASE, and it is on THIS table as well as on the served one: `_dsh` is
+  // where a remote caller arrives, `_dsh_ask` is where dsh arrives, and a round trip has
+  // to be reachable from both ends. Same body either way — this process reaching the dsh
+  // side over its own independent connection.
+  'plugin.forward': SERVED['plugin.forward'],
   // The whitelist's own boundary, so a test can prove an unlisted method is refused
   // with a message rather than by silence.
   'echo.missing': undefined,
