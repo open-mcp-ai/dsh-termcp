@@ -1,0 +1,36 @@
+{
+  "name": "@open-mcp-ai/dsh-termcp",
+  "version": "0.0.1",
+  "description": "Alias for dsh-termcp — one plugin, two names. Prefer the short name.",
+  "license": "MIT",
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "files": [
+    "cordis.patch.yml",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "dsh-termcp": "^0.0.1"
+  },
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "termcp",
+    "terminal",
+    "ssh",
+    "mcp"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/open-mcp-ai/dsh-termcp.git"
+  },
+  "homepage": "https://github.com/open-mcp-ai/dsh-termcp#readme",
+  "bugs": "https://github.com/open-mcp-ai/dsh-termcp/issues"
+}

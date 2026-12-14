@@ -17,6 +17,10 @@ dsh plugin --profile web add dsh-termcp
 
 重启 `dsh web` 生效。卸载：`dsh plugin --profile web remove dsh-termcp`。
 
+同一个插件也发在 `@open-mcp-ai/dsh-termcp` 下，那是壳（一个 manifest 加一行 loader 行，指回
+`dsh-termcp`），装哪个都一样。短名是真身——dsh 按 loader 行的名字找包，也按同一个名字认
+bundle，所以真身必须叫短名。
+
 ## 模型得到什么
 
 一个工具：`term`。收一行 termcp DSL（`cmd`），返回这一行读到的内容。

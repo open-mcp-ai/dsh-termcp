@@ -1,0 +1,11 @@
+# @open-mcp-ai/dsh-termcp — the org name for dsh-termcp.
+#
+# This row is the whole reason this package exists: it names the real package.
+# Nothing is re-exported, because dsh keys a client bundle by its own
+# `window.__ModuleLoader__.load({id})`, and that id must equal the name of the
+# package the Loader mounted (dsh-client-modules `register`/`materialize`). A
+# wrapper around another package's client bundle would register under the wrong
+# id and never arrive.
+- insert:
+    - id: termcp
+      name: dsh-termcp
