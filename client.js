@@ -105,7 +105,7 @@ body:not(:has([data-rightbar-collapsed])):has([data-dockkit-tab=${JSON.stringify
       tab: 'Termcp',
       section: 'Termcp 终端',
       address: '终端地址',
-      addressHint: '留空就跟随服务端配置的 daemon 地址。只有反代或容器端口需要改。',
+      addressHint: '留空就走服务端同源的反向代理（/termcp/），任何能打开面板的地址都能用。',
       apply: '应用',
       reset: '恢复默认',
       open: '新标签页',
@@ -133,7 +133,7 @@ body:not(:has([data-rightbar-collapsed])):has([data-dockkit-tab=${JSON.stringify
       tab: 'Termcp',
       section: 'Termcp terminal',
       address: 'Terminal address',
-      addressHint: 'Leave empty to follow the daemon address the server is configured with. Only a proxy or a container port needs changing.',
+      addressHint: 'Leave empty to use the same-origin proxy (/termcp/) registered by the server, which works from whatever address opens the dashboard.',
       apply: 'Apply',
       reset: 'Reset',
       open: 'Open in tab',
@@ -157,7 +157,15 @@ body:not(:has([data-rightbar-collapsed])):has([data-dockkit-tab=${JSON.stringify
       bridgeOff: 'bridge off (plugins mount for behaviour only)',
     }
 
-    const DEFAULT_URL = 'http://127.0.0.1:18765/'
+    /** Kept in step with CONSOLE_PATH in index.mjs: the proxied console under this origin. */
+    const CONSOLE_PATH = '/termcp/'
+    /**
+     * Same-origin path of the console proxy the server half registers. A page opened
+     * on any LAN address, reverse proxy or tunnel would resolve 127.0.0.1 against its
+     * own machine, so the direct daemon address is never the right default in a
+     * browser; the proxy reaches the daemon from the server, which is where it runs.
+     */
+    const DEFAULT_URL = CONSOLE_PATH
     const URL_KEY = 'dsh-termcp.console.url'
     const ENTRY_KEY = (which) => `dsh-termcp.entry.${which}`
     const STATUS_PATH = '/dsh-termcp/status'
@@ -522,7 +530,7 @@ body:not(:has([data-rightbar-collapsed])):has([data-dockkit-tab=${JSON.stringify
         }
         const chip = { ...box, cursor: 'pointer', whiteSpace: 'nowrap' }
 
-        const reported = status ? `http://${status.connection.host}:${status.connection.port}/` : undefined
+        const reported = DEFAULT_URL
         const state =
           status === undefined ? '…'
             : status === null ? t('down')
@@ -614,13 +622,7 @@ body:not(:has([data-rightbar-collapsed])):has([data-dockkit-tab=${JSON.stringify
       const t = ctx.locale.bind(NS)
 
       /** The address every surface resolves through, so none of them can disagree. */
-      const url = () =>
-        readOverride() ??
-        (status === null
-          ? DEFAULT_URL
-          : status === undefined
-            ? DEFAULT_URL
-            : `http://${status.connection.host}:${status.connection.port}/`)
+      const url = () => readOverride() ?? DEFAULT_URL
       let status
 
       // The server half's own report: the default address and the status line both

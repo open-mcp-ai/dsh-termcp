@@ -1,6 +1,6 @@
 {
   "name": "dsh-termcp",
-  "version": "0.0.1",
+  "version": "0.0.4",
   "description": "DeepSeek Harness plugin: termcp as native dsh tools, with extension events routed into named sessions.",
   "license": "MIT",
   "type": "module",

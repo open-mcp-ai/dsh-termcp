@@ -29,6 +29,8 @@ import { mountCollecting } from './bridge.mjs'
 import { listen } from './bridge-server.mjs'
 import { fileURLToPath } from 'node:url'
 import { dirname } from 'node:path'
+import { request as httpRequest } from 'node:http'
+import { connect as tcpConnect } from 'node:net'
 
 const require = createRequire(import.meta.url)
 
@@ -55,6 +57,15 @@ const DEFAULT_EXTENSIONS_DIR = join(homedir(), '.termcp', 'extensions')
 
 /** Where the browser half reads this plugin's live state. */
 const STATUS_PATH = '/dsh-termcp/status'
+
+/**
+ * Where the termcp Web UI is served from THIS origin. The daemon listens on a
+ * loopback port a browser cannot reach, and a page served over another origin
+ * (a LAN address, a reverse proxy, a tunnel) would send the iframe to its OWN
+ * 127.0.0.1 — a terminal that is never there. Proxying under the dashboard's own
+ * origin makes the console reachable wherever the dashboard is.
+ */
+const CONSOLE_PATH = '/termcp'
 
 /** termcp's MCP surface is exactly one tool. */
 const TERM_TOOL = 'term'
@@ -125,6 +136,99 @@ const TERM_PARAMETERS = {
  * @param {string} [config.bridge.name]   the extension name to create (default 'dsh-bridge')
  * @param {string} [config.bridge.token]  bearer token the endpoint requires
  */
+/**
+ * Serve the termcp Web UI under this origin, so any browser that can open the
+ * dashboard can open the console. Requests to /termcp/* are forwarded to the
+ * daemon with the prefix stripped: the UI derives its API base from
+ * location.pathname, so /termcp/api/version becomes /api/version upstream and
+ * the websocket moves to /termcp/api/ui/ws.
+ *
+ * The proxy answers only for callers the connection service already trusts,
+ * and it keeps the rewrite on the HTTP side so the daemon needs no prefix
+ * support of its own.
+ */
+export function registerConsoleProxy(webCtx, { host, port, endpoint, connectionOf }) {
+  const target = (() => {
+    try {
+      const url = new URL(String(endpoint ?? `http://${host}:${port}/`))
+      return { host: url.hostname.replace(/^\[|\]$/g, ''), port: Number(url.port || (url.protocol === 'https:' ? 443 : 80)) }
+    } catch {
+      return { host, port }
+    }
+  })()
+  const fence = (req, res) => {
+    const rejection = connectionOf?.()?.requestRejection?.(req)
+    if (rejection === undefined) return false
+    res.writeHead(rejection, { 'content-type': 'text/plain; charset=utf-8' }).end('forbidden')
+    return true
+  }
+  const dispose = webCtx.webServer.register({
+    kind: 'prefix',
+    path: CONSOLE_PATH,
+    handler: (req, res) => {
+      if (fence(req, res)) return
+      const url = new URL(req.url ?? CONSOLE_PATH, 'http://termcp.invalid')
+      if (url.pathname === CONSOLE_PATH) {
+        res.writeHead(302, { location: `${CONSOLE_PATH}/${url.search}` }).end()
+        return
+      }
+      const rest = `${url.pathname.slice(CONSOLE_PATH.length) || '/'}${url.search}`
+      const headers = { ...req.headers, host: target.host.includes(':') ? `[${target.host}]:${target.port}` : `${target.host}:${target.port}` }
+      // One encoder, on this side of the proxy. Letting termcp gzip and dsh then
+      // decide whether to gzip again only creates a case where two layers disagree.
+      headers['accept-encoding'] = 'identity'
+      delete headers.origin
+      delete headers.referer
+      const upstream = httpRequest({ host: target.host, port: target.port, method: req.method, path: rest, headers }, (reply) => {
+        const out = { ...reply.headers }
+        delete out['transfer-encoding']
+        delete out.connection
+        // A redirect the UI follows is relative to the mount it was served under.
+        if (typeof out.location === 'string' && out.location.startsWith('/') && !out.location.startsWith('//')) out.location = `${CONSOLE_PATH}${out.location}`
+        res.writeHead(reply.statusCode ?? 502, out)
+        reply.pipe(res)
+      })
+      upstream.on('error', () => {
+        if (!res.headersSent) res.writeHead(502, { 'content-type': 'text/plain; charset=utf-8' })
+        res.end('termcp console unreachable')
+      })
+      req.pipe(upstream)
+    },
+  })
+  const disposeUpgrade = webCtx.webServer.registerUpgrade({
+    path: `${CONSOLE_PATH}/api/ui/ws`,
+    handler: (req, socket, head) => {
+      const rejection = connectionOf?.()?.requestRejection?.(req)
+      if (rejection !== undefined) {
+        socket.end(`HTTP/1.1 ${rejection} Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`)
+        return
+      }
+      const upstream = tcpConnect(target.port, target.host)
+      const headToUpstream = `GET /api/ui/ws${new URL(req.url ?? '/', 'http://termcp.invalid').search} HTTP/1.1\r\nHost: ${target.host}:${target.port}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n`
+      upstream.once('connect', () => {
+        let handshake = headToUpstream
+        for (const [key, value] of Object.entries(req.headers)) {
+          if (value === undefined) continue
+          if (key === 'host' || key === 'connection' || key === 'upgrade') continue
+          if (!(key.startsWith('sec-websocket-') || key === 'cookie' || key === 'origin' || key === 'user-agent' || key === 'authorization')) continue
+          handshake += `${key}: ${Array.isArray(value) ? value.join(', ') : value}\r\n`
+        }
+        upstream.write(`${handshake}\r\n`)
+        if (head.length > 0) upstream.write(head)
+        socket.pipe(upstream).pipe(socket)
+      })
+      upstream.once('error', () => socket.destroy())
+      socket.once('error', () => upstream.destroy())
+      upstream.once('close', () => socket.destroy())
+      socket.once('close', () => upstream.destroy())
+    },
+  })
+  return () => {
+    dispose()
+    disposeUpgrade()
+  }
+}
+
 export function apply(ctx, config = {}) {
   const host = config.host ?? DEFAULT_HOST
   const port = config.port ?? DEFAULT_PORT
@@ -278,6 +382,13 @@ export function apply(ctx, config = {}) {
           },
         }),
       'dsh-termcp: status route',
+    )
+  })
+
+  ctx.inject(['webServer'], (webCtx) => {
+    webCtx.effect(
+      () => registerConsoleProxy(webCtx, { host, port, endpoint: config.endpoint, connectionOf: () => ctx.get?.('connection') }),
+      'dsh-termcp: console proxy',
     )
   })
 

@@ -83,6 +83,16 @@ function stubCtx({ persistence, web = false } = {}) {
           if (i >= 0) ctx.webServer.routes.splice(i, 1)
         }
       },
+      registerUpgrade(route) {
+        const at = ctx.webServer.routes.findIndex((r) => r.kind === 'upgrade' && r.path === route.path)
+        if (at >= 0) throw new Error(`duplicate upgrade ${route.path}`)
+        const entry = { kind: 'upgrade', ...route }
+        ctx.webServer.routes.push(entry)
+        return () => {
+          const i = ctx.webServer.routes.indexOf(entry)
+          if (i >= 0) ctx.webServer.routes.splice(i, 1)
+        }
+      },
     } : undefined,
     // CORDIS'S OWN `extend`, for the one caller that has it: the bridge mounts a plugin
     // with `tools` redirected and everything else real. A stub without it would fail
